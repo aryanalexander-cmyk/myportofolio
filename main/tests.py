@@ -131,21 +131,21 @@ class AtelierAPITest(APITestCase):
 
     def test_visitor_cannot_write_and_db_unchanged(self):
         # Visitor POST rejected
-        self.assertEqual(self.client.post(self.list_url, self.payload, format="json").status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(self.list_url, self.payload, format="json").status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(Atelier.objects.count(), 1)
 
         # Visitor PATCH rejected
-        self.assertEqual(self.client.patch(self.detail_url, {"title": "Edited"}, format="json").status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.patch(self.detail_url, {"title": "Edited"}, format="json").status_code, status.HTTP_401_UNAUTHORIZED)
         self.atelier.refresh_from_db()
         self.assertEqual(self.atelier.title, "Destructon")
 
         # Visitor PUT rejected
-        self.assertEqual(self.client.put(self.detail_url, self.payload, format="json").status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.put(self.detail_url, self.payload, format="json").status_code, status.HTTP_401_UNAUTHORIZED)
         self.atelier.refresh_from_db()
         self.assertEqual(self.atelier.title, "Destructon")
 
         # Visitor DELETE rejected
-        self.assertEqual(self.client.delete(self.detail_url).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(Atelier.objects.count(), 1)
 
     def test_regular_user_cannot_write_and_db_unchanged(self):
@@ -229,7 +229,7 @@ class AtelierAPITest(APITestCase):
 
     def test_star_requires_login_and_toggles(self):
         # Visitor cannot star
-        self.assertEqual(self.client.post(self.star_url).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(self.star_url).status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(self.atelier.starred_by.count(), 0)
 
         # Logged in visitor can star
@@ -273,6 +273,42 @@ class AtelierAPITest(APITestCase):
         res = client.post(self.list_url, self.payload, format="json", HTTP_X_CSRFTOKEN=token)
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertTrue(Atelier.objects.filter(pk=res.data["id"]).exists())
+
+    def test_token_auth_create_atelier_and_logout(self):
+        token_url = reverse("api:api_token_auth")
+        logout_url = reverse("api:api_logout")
+
+        token_res = self.client.post(
+            token_url,
+            {"username": "owner_atelier", "password": "test-password"},
+            format="json",
+        )
+        self.assertEqual(token_res.status_code, status.HTTP_200_OK)
+        token = token_res.data["token"]
+
+        auth_client = APIClient()
+        create_res = auth_client.post(
+            self.list_url,
+            self.payload,
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {token}",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(Atelier.objects.filter(pk=create_res.data["id"]).exists())
+
+        logout_res = auth_client.post(
+            logout_url,
+            HTTP_AUTHORIZATION=f"Token {token}",
+        )
+        self.assertEqual(logout_res.status_code, status.HTTP_204_NO_CONTENT)
+
+        reuse_res = auth_client.post(
+            self.list_url,
+            self.payload,
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {token}",
+        )
+        self.assertEqual(reuse_res.status_code, status.HTTP_401_UNAUTHORIZED)
 
 
 class ExperienceAPITest(APITestCase):
@@ -319,12 +355,15 @@ class ExperienceAPITest(APITestCase):
         self.assertEqual(res_empty.data, [])
 
     def test_visitor_and_user_cannot_write(self):
-        for user in (None, self.visitor):
+        for user, expected_status in (
+            (None, status.HTTP_401_UNAUTHORIZED),
+            (self.visitor, status.HTTP_403_FORBIDDEN),
+        ):
             self.client.force_authenticate(user=user)
-            self.assertEqual(self.client.post(self.list_url, self.payload, format="json").status_code, status.HTTP_403_FORBIDDEN)
-            self.assertEqual(self.client.patch(self.detail_url, {"title": "Changed"}, format="json").status_code, status.HTTP_403_FORBIDDEN)
-            self.assertEqual(self.client.put(self.detail_url, self.payload, format="json").status_code, status.HTTP_403_FORBIDDEN)
-            self.assertEqual(self.client.delete(self.detail_url).status_code, status.HTTP_403_FORBIDDEN)
+            self.assertEqual(self.client.post(self.list_url, self.payload, format="json").status_code, expected_status)
+            self.assertEqual(self.client.patch(self.detail_url, {"title": "Changed"}, format="json").status_code, expected_status)
+            self.assertEqual(self.client.put(self.detail_url, self.payload, format="json").status_code, expected_status)
+            self.assertEqual(self.client.delete(self.detail_url).status_code, expected_status)
             self.assertEqual(Experience.objects.count(), 1)
             self.experience.refresh_from_db()
             self.assertEqual(self.experience.title, "Software Engineering Intern")
@@ -412,12 +451,15 @@ class SkillsAPITest(APITestCase):
         self.assertEqual(res_empty.data, [])
 
     def test_visitor_and_user_cannot_write(self):
-        for user in (None, self.visitor):
+        for user, expected_status in (
+            (None, status.HTTP_401_UNAUTHORIZED),
+            (self.visitor, status.HTTP_403_FORBIDDEN),
+        ):
             self.client.force_authenticate(user=user)
-            self.assertEqual(self.client.post(self.list_url, self.payload, format="json").status_code, status.HTTP_403_FORBIDDEN)
-            self.assertEqual(self.client.patch(self.detail_url, {"title": "Changed"}, format="json").status_code, status.HTTP_403_FORBIDDEN)
-            self.assertEqual(self.client.put(self.detail_url, self.payload, format="json").status_code, status.HTTP_403_FORBIDDEN)
-            self.assertEqual(self.client.delete(self.detail_url).status_code, status.HTTP_403_FORBIDDEN)
+            self.assertEqual(self.client.post(self.list_url, self.payload, format="json").status_code, expected_status)
+            self.assertEqual(self.client.patch(self.detail_url, {"title": "Changed"}, format="json").status_code, expected_status)
+            self.assertEqual(self.client.put(self.detail_url, self.payload, format="json").status_code, expected_status)
+            self.assertEqual(self.client.delete(self.detail_url).status_code, expected_status)
             self.assertEqual(Skills.objects.count(), 1)
             self.skill.refresh_from_db()
             self.assertEqual(self.skill.title, "Python Programming")
